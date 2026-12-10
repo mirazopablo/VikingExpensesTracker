@@ -24,7 +24,7 @@ import {
   UserProfile,
   AccountPreferences,
 } from '../types/financial';
-import { ApiDashboardSummary, ApiIncome, ApiFixedExpense, ApiCreditCard, ApiInstallmentPurchase, ApiDailyExpense } from '../types/api';
+import { ApiAccountBalance, ApiDashboardSummary, ApiIncome, ApiFixedExpense, ApiCreditCard, ApiInstallmentPurchase, ApiDailyExpense } from '../types/api';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useExchangeRates, ExchangeRatesData } from '../hooks/useExchangeRates';
 import { calculateFirstBillingYearMonth } from '../lib/projectionEngine';
@@ -49,6 +49,8 @@ interface FinancialContextType {
   setCurrentMonth: (ym: string) => void;
   refreshDashboard: () => Promise<void>;
   dashboardSummary: ApiDashboardSummary | null;
+  accountBalance: ApiAccountBalance | null;
+  regularizeBalance: (currency: Currency, actualBalance: number, note?: string) => Promise<void>;
   safetyMargin: number;
   setSafetyMargin: (val: number) => void;
 
@@ -132,6 +134,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isApiConnected, setIsApiConnected] = useState<boolean>(false);
   const [dashboardSummary, setDashboardSummary] = useState<ApiDashboardSummary | null>(null);
+  const [accountBalance, setAccountBalance] = useState<ApiAccountBalance | null>(null);
 
   // Local fallback storage
   const [rawIncomes, setIncomes, hydratedIncomes] = useLocalStorage<Income[]>('viking_incomes', []);
@@ -197,6 +200,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (d.summary) {
           setDashboardSummary(d.summary);
         }
+
+        setAccountBalance(d.account_balance ?? null);
 
         if (d.profile?.preferences) {
           setSafetyMargin(d.profile.preferences.safety_margin);
@@ -425,6 +430,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             prev.map((i) => (i.id === tempId ? { ...i, id: res.data!.id } : i))
           );
         }
+        await refreshDashboard();
       } catch (err) {
         console.error('API createIncome failed:', err);
       }
@@ -436,6 +442,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await incomesApi.deleteIncome(id);
+        await refreshDashboard();
       } catch (err) {
         console.error('API deleteIncome failed:', err);
       }
@@ -462,6 +469,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await incomesApi.confirmIncome(id, ym);
+        await refreshDashboard();
       } catch (err) {
         console.error('API confirmIncome failed:', err);
       }
@@ -490,6 +498,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await incomesApi.unconfirmIncome(id, ym);
+        await refreshDashboard();
       } catch (err) {
         console.error('API unconfirmIncome failed:', err);
       }
@@ -547,6 +556,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             prev.map((fe) => (fe.id === tempId ? { ...fe, id: res.data!.id } : fe))
           );
         }
+        await refreshDashboard();
       } catch (err) {
         console.error('API createFixedExpense failed:', err);
       }
@@ -568,6 +578,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await fixedExpensesApi.deleteFixedExpense(id);
+        await refreshDashboard();
       } catch (err) {
         console.error('API deleteFixedExpense failed:', err);
       }
@@ -597,6 +608,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await fixedExpensesApi.confirmFixedExpense(id, ym);
+        await refreshDashboard();
       } catch (err) {
         console.error('API confirmFixedExpense failed:', err);
       }
@@ -628,6 +640,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await fixedExpensesApi.unconfirmFixedExpense(id, ym);
+        await refreshDashboard();
       } catch (err) {
         console.error('API unconfirmFixedExpense failed:', err);
       }
@@ -683,7 +696,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
           description,
           amount,
           transaction_date: nowStr.split('T')[0],
-          payment_method: paymentMethod as 'CASH' | 'DEBIT' | 'CREDIT_CARD',
+          payment_method: paymentMethod as 'CASH' | 'DEBIT' | 'CREDIT_CARD' | 'BANK_TRANSFER',
           credit_card_id: creditCardId,
           category,
           type: type as 'INCOME' | 'EXPENSE',
@@ -694,6 +707,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             prev.map((de) => (de.id === tempId ? { ...de, id: res.data!.id } : de))
           );
         }
+        await refreshDashboard();
       } catch (err) {
         console.error('API createDailyExpense failed:', err);
       }
@@ -705,6 +719,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await dailyExpensesApi.deleteDailyExpense(id);
+        await refreshDashboard();
       } catch (err) {
         console.error('API deleteDailyExpense failed:', err);
       }
@@ -749,6 +764,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             prev.map((cc) => (cc.id === tempId ? { ...cc, id: res.data!.id } : cc))
           );
         }
+        await refreshDashboard();
       } catch (err) {
         console.error('API createCreditCard failed:', err);
       }
@@ -760,6 +776,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await creditCardsApi.deleteCreditCard(id);
+        await refreshDashboard();
       } catch (err) {
         console.error('API deleteCreditCard failed:', err);
       }
@@ -812,6 +829,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
             prev.map((ip) => (ip.id === tempId ? { ...ip, id: res.data!.id } : ip))
           );
         }
+        await refreshDashboard();
       } catch (err) {
         console.error('API createInstallmentPurchase failed:', err);
       }
@@ -823,10 +841,28 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (isAuthenticated) {
       try {
         await installmentPurchasesApi.deleteInstallmentPurchase(id);
+        await refreshDashboard();
       } catch (err) {
         console.error('API deleteInstallmentPurchase failed:', err);
       }
     }
+  };
+
+  const regularizeBalance = async (
+    currency: Currency,
+    actualBalance: number,
+    note = 'Regularización manual'
+  ) => {
+    if (!isAuthenticated || !activeProfile?.id) return;
+    const res = await profilesApi.regularizeBalance(activeProfile.id, {
+      currency,
+      actual_balance: actualBalance,
+      note,
+    });
+    if (res.success && res.data?.account_balance) {
+      setAccountBalance(res.data.account_balance);
+    }
+    await refreshDashboard();
   };
 
   return (
@@ -841,6 +877,8 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
         setCurrentMonth,
         refreshDashboard,
         dashboardSummary,
+        accountBalance,
+        regularizeBalance,
         safetyMargin,
         setSafetyMargin,
         profiles,
