@@ -18,6 +18,9 @@ import {
   CheckCircle,
   Clock,
   CalendarClock,
+  RefreshCw,
+  Scale,
+  X,
 } from 'lucide-react';
 
 const MONTH_NAMES = [
@@ -39,15 +42,37 @@ export const SummaryDashboard: React.FC = () => {
     convert,
     selectedRateType,
     activeProfile,
-    setActiveView
+    setActiveView,
+    currentMonth,
+    setCurrentMonth,
+    isSyncing,
+    isApiConnected,
+    dashboardSummary,
+    accountBalance,
+    regularizeBalance,
   } = useFinancialContext();
 
   const now = new Date();
   const currentRealYear = now.getFullYear();
   const currentRealMonth = now.getMonth() + 1;
 
-  const [selectedYear, setSelectedYear] = useState<number>(currentRealYear);
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentRealMonth);
+  const [selectedYear, selectedMonth] = useMemo(() => {
+    const [yStr, mStr] = currentMonth.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    if (!Number.isNaN(y) && !Number.isNaN(m) && m >= 1 && m <= 12) {
+      return [y, m];
+    }
+    return [currentRealYear, currentRealMonth];
+  }, [currentMonth, currentRealYear, currentRealMonth]);
+
+  // Regularization modal state
+  const [isRegularizeOpen, setIsRegularizeOpen] = useState(false);
+  const [regCurrency, setRegCurrency] = useState<'ARS' | 'USD'>('ARS');
+  const [regAmount, setRegAmount] = useState<string>('');
+  const [regNote, setRegNote] = useState<string>('Regularización manual');
+  const [regError, setRegError] = useState<string | null>(null);
+  const [isRegSubmitting, setIsRegSubmitting] = useState(false);
 
   const isBimonedaEnabled = activeProfile?.preferences?.enableBimoneda ?? true;
   const isCardSimulatorEnabled = activeProfile?.preferences?.enableCardSimulator ?? true;
@@ -56,26 +81,20 @@ export const SummaryDashboard: React.FC = () => {
   const isPastMonth = (selectedYear * 12 + selectedMonth) < (currentRealYear * 12 + currentRealMonth);
 
   const handlePrevMonth = () => {
-    if (selectedMonth === 1) {
-      setSelectedMonth(12);
-      setSelectedYear(prev => prev - 1);
-    } else {
-      setSelectedMonth(prev => prev - 1);
-    }
+    const nextMonth = selectedMonth === 1 ? 12 : selectedMonth - 1;
+    const nextYear = selectedMonth === 1 ? selectedYear - 1 : selectedYear;
+    setCurrentMonth(`${nextYear}-${String(nextMonth).padStart(2, '0')}`);
   };
 
   const handleNextMonth = () => {
     // Block navigating beyond current month to keep cashflow realistic
     if (isCurrentMonth) return;
-    if (selectedMonth === 12) {
-      setSelectedMonth(1);
-      setSelectedYear(prev => prev + 1);
-    } else {
-      setSelectedMonth(prev => prev + 1);
-    }
+    const nextMonth = selectedMonth === 12 ? 1 : selectedMonth + 1;
+    const nextYear = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
+    setCurrentMonth(`${nextYear}-${String(nextMonth).padStart(2, '0')}`);
   };
 
-  const selectedYearMonthStr = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+  const selectedYearMonthStr = currentMonth;
 
   const monthlyBalances = useMemo(() => {
     // --- Balances en ARS ---
@@ -89,7 +108,13 @@ export const SummaryDashboard: React.FC = () => {
     const totalExpectedIncomeARS = confirmedIncomeARS + pendingIncomeARS;
 
     const dailyIncomeARS = dailyExpenses
-      .filter(de => de.transactionDate.startsWith(selectedYearMonthStr) && (de.currency || 'ARS') === 'ARS' && de.type === 'INCOME')
+      .filter(
+        de =>
+          de.transactionDate.startsWith(selectedYearMonthStr) &&
+          (de.currency || 'ARS') === 'ARS' &&
+          de.type === 'INCOME' &&
+          de.category !== 'Regularización'
+      )
       .reduce((acc, de) => acc + de.amount, 0);
 
     const realCashIncomeARS = confirmedIncomeARS + dailyIncomeARS;
@@ -109,7 +134,13 @@ export const SummaryDashboard: React.FC = () => {
       .reduce((acc, p) => acc + p.installmentAmount, 0);
 
     const dailyExpenseARS = dailyExpenses
-      .filter(de => de.transactionDate.startsWith(selectedYearMonthStr) && (de.currency || 'ARS') === 'ARS' && de.type !== 'INCOME')
+      .filter(
+        de =>
+          de.transactionDate.startsWith(selectedYearMonthStr) &&
+          (de.currency || 'ARS') === 'ARS' &&
+          de.type !== 'INCOME' &&
+          de.category !== 'Regularización'
+      )
       .reduce((acc, de) => acc + de.amount, 0);
 
     // Flujo de Caja Real Líquido en Mano
@@ -128,7 +159,13 @@ export const SummaryDashboard: React.FC = () => {
     const totalExpectedIncomeUSD = confirmedIncomeUSD + pendingIncomeUSD;
 
     const dailyIncomeUSD = dailyExpenses
-      .filter(de => de.transactionDate.startsWith(selectedYearMonthStr) && de.currency === 'USD' && de.type === 'INCOME')
+      .filter(
+        de =>
+          de.transactionDate.startsWith(selectedYearMonthStr) &&
+          de.currency === 'USD' &&
+          de.type === 'INCOME' &&
+          de.category !== 'Regularización'
+      )
       .reduce((acc, de) => acc + de.amount, 0);
 
     const realCashIncomeUSD = confirmedIncomeUSD + dailyIncomeUSD;
@@ -148,7 +185,13 @@ export const SummaryDashboard: React.FC = () => {
       .reduce((acc, p) => acc + p.installmentAmount, 0);
 
     const dailyExpenseUSD = dailyExpenses
-      .filter(de => de.transactionDate.startsWith(selectedYearMonthStr) && de.currency === 'USD' && de.type !== 'INCOME')
+      .filter(
+        de =>
+          de.transactionDate.startsWith(selectedYearMonthStr) &&
+          de.currency === 'USD' &&
+          de.type !== 'INCOME' &&
+          de.category !== 'Regularización'
+      )
       .reduce((acc, de) => acc + de.amount, 0);
 
     const liquidCashUSD = realCashIncomeUSD - confirmedFixedUSD - installmentsUSD - dailyExpenseUSD;
@@ -182,8 +225,60 @@ export const SummaryDashboard: React.FC = () => {
     };
   }, [incomes, fixedExpenses, installmentPurchases, dailyExpenses, selectedYearMonthStr]);
 
-  const unifiedLiquidCashARS = monthlyBalances.ars.liquidCash + convert(monthlyBalances.usd.liquidCash, 'USD', 'ARS');
-  const unifiedProjectedARS = monthlyBalances.ars.projectedAvailable + convert(monthlyBalances.usd.projectedAvailable, 'USD', 'ARS');
+  const useServerMetrics = isApiConnected && dashboardSummary !== null;
+
+  const heroBalanceARS =
+    isApiConnected && accountBalance !== null
+      ? accountBalance.balance_ars
+      : monthlyBalances.ars.liquidCash;
+
+  const summaryConfirmedIncomeARS = useServerMetrics
+    ? dashboardSummary.confirmed_incomes
+    : monthlyBalances.ars.confirmedIncome;
+  const summaryPendingIncomeARS = useServerMetrics
+    ? Math.max(0, dashboardSummary.total_incomes - dashboardSummary.confirmed_incomes)
+    : monthlyBalances.ars.pendingIncome;
+  const summaryConfirmedFixedARS = useServerMetrics
+    ? dashboardSummary.confirmed_fixed_expenses
+    : monthlyBalances.ars.confirmedFixed;
+  const summaryPendingFixedARS = useServerMetrics
+    ? Math.max(0, dashboardSummary.total_fixed_expenses - dashboardSummary.confirmed_fixed_expenses)
+    : monthlyBalances.ars.pendingFixed;
+  const summaryDailyARS = useServerMetrics
+    ? dashboardSummary.total_daily_expenses
+    : monthlyBalances.ars.totalDaily;
+  const summaryInstallmentsARS = useServerMetrics
+    ? dashboardSummary.total_installments
+    : monthlyBalances.ars.totalInstallments;
+
+  const unifiedLiquidCashARS = heroBalanceARS + convert(monthlyBalances.usd.liquidCash, 'USD', 'ARS');
+
+  const handleOpenRegularize = () => {
+    setRegCurrency('ARS');
+    setRegAmount(heroBalanceARS.toFixed(2));
+    setRegNote('Regularización manual');
+    setRegError(null);
+    setIsRegularizeOpen(true);
+  };
+
+  const handleRegularizeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseFloat(regAmount);
+    if (Number.isNaN(parsed)) {
+      setRegError('Ingresá un monto válido.');
+      return;
+    }
+    setIsRegSubmitting(true);
+    setRegError(null);
+    try {
+      await regularizeBalance(regCurrency, parsed, regNote.trim() || 'Regularización manual');
+      setIsRegularizeOpen(false);
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : 'No se pudo regularizar el saldo.');
+    } finally {
+      setIsRegSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -201,6 +296,9 @@ export const SummaryDashboard: React.FC = () => {
             <span className="text-sm font-bold text-white tracking-tight font-mono uppercase">
               {MONTH_NAMES[selectedMonth - 1]} {selectedYear}
             </span>
+            {isSyncing && (
+              <RefreshCw className="w-3.5 h-3.5 text-emerald-400 animate-spin" aria-label="Cargando mes" />
+            )}
             {isCurrentMonth && (
               <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-full font-mono font-semibold border border-emerald-500/30">
                 En curso
@@ -250,49 +348,64 @@ export const SummaryDashboard: React.FC = () => {
           </div>
 
           <div>
-            <span className="text-xs font-mono uppercase tracking-widest text-slate-400 flex items-center gap-2">
-              <span className={`w-2 h-2 rounded-full inline-block animate-pulse ${monthlyBalances.ars.liquidCash < 0 ? 'bg-rose-500' : 'bg-emerald-400'}`}></span>
-              Flujo de Caja Real en Mano (ARS)
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-mono uppercase tracking-widest text-slate-400 flex items-center gap-2">
+                <span className={`w-2 h-2 rounded-full inline-block animate-pulse ${heroBalanceARS < 0 ? 'bg-rose-500' : 'bg-emerald-400'}`}></span>
+                Flujo de Caja Real en Mano (ARS)
+              </span>
+              {isApiConnected && (
+                <button
+                  type="button"
+                  onClick={handleOpenRegularize}
+                  className="px-2.5 py-1 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-emerald-400 border border-slate-700 text-[11px] font-mono font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="Ajustar saldo real en mano o banco"
+                >
+                  <Scale className="w-3.5 h-3.5" /> Regularizar Saldo
+                </button>
+              )}
+            </div>
             <div
-              className={`mt-3 text-4xl sm:text-5xl font-bold font-mono tracking-tight tabular-nums transition-colors ${monthlyBalances.ars.liquidCash < 0
+              className={`mt-3 text-4xl sm:text-5xl font-bold font-mono tracking-tight tabular-nums transition-colors ${heroBalanceARS < 0
                   ? 'text-rose-500'
-                  : monthlyBalances.ars.liquidCash < safetyMargin
+                  : heroBalanceARS < safetyMargin
                     ? 'text-amber-400'
                     : 'text-white'
                 }`}
             >
-              ${monthlyBalances.ars.liquidCash.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ${heroBalanceARS.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             
             {/* Proyección y Estado de Sueldo */}
             <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs font-mono">
               <span className="text-slate-400">
-                Proyectado Fin de Mes: <strong className="text-emerald-400 font-bold">${monthlyBalances.ars.projectedAvailable.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                {useServerMetrics ? 'Balance Neto del Mes:' : 'Proyectado Fin de Mes:'}{' '}
+                <strong className="text-emerald-400 font-bold">
+                  ${(useServerMetrics ? dashboardSummary.net_balance : monthlyBalances.ars.projectedAvailable).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </strong>
               </span>
-              {monthlyBalances.ars.pendingIncome > 0 && (
+              {summaryPendingIncomeARS > 0 && (
                 <span className="text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 text-[11px] font-semibold flex items-center gap-1">
-                  <Clock className="w-3 h-3" /> Sueldo pendiente (+${monthlyBalances.ars.pendingIncome.toLocaleString('es-AR', { minimumFractionDigits: 0 })})
+                  <Clock className="w-3 h-3" /> Sueldo pendiente (+${summaryPendingIncomeARS.toLocaleString('es-AR', { minimumFractionDigits: 0 })})
                 </span>
               )}
             </div>
 
             {isBimonedaEnabled && (
               <span className="text-xs font-mono text-emerald-400/80 block mt-1.5">
-                ≈ US$ {convert(monthlyBalances.ars.liquidCash, 'ARS', 'USD').toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (Tasa {selectedRateType.toUpperCase()})
+                ≈ US$ {convert(heroBalanceARS, 'ARS', 'USD').toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (Tasa {selectedRateType.toUpperCase()})
               </span>
             )}
           </div>
 
           <div className="pt-6 border-t border-slate-800/80 flex items-center justify-between text-xs font-mono text-slate-400">
-            <span>Mes: {selectedYearMonthStr}</span>
+            <span>{accountBalance ? 'Saldo actual acumulado' : `Mes: ${selectedYearMonthStr}`}</span>
             <span
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase ${monthlyBalances.ars.liquidCash >= safetyMargin
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold uppercase ${heroBalanceARS >= safetyMargin
                   ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                   : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                 }`}
             >
-              {monthlyBalances.ars.liquidCash >= safetyMargin ? 'Margen Viable' : 'Alerta de Liquidez'}
+              {heroBalanceARS >= safetyMargin ? 'Margen Viable' : 'Alerta de Liquidez'}
             </span>
           </div>
         </div>
@@ -344,14 +457,14 @@ export const SummaryDashboard: React.FC = () => {
             </div>
             <div className="mt-4 space-y-1">
               <div className="text-xl font-bold font-mono text-emerald-400 tabular-nums">
-                ARS: +${monthlyBalances.ars.confirmedIncome.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                ARS: +${summaryConfirmedIncomeARS.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
               </div>
-              {monthlyBalances.ars.pendingIncome > 0 && (
+              {summaryPendingIncomeARS > 0 && (
                 <div className="text-xs font-mono text-amber-400">
-                  Pendiente: +${monthlyBalances.ars.pendingIncome.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                  Pendiente: +${summaryPendingIncomeARS.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                 </div>
               )}
-              {isBimonedaEnabled && (
+              {isBimonedaEnabled && !useServerMetrics && (
                 <div className="text-sm font-bold font-mono text-emerald-300/80 tabular-nums">
                   USD: +US$ {monthlyBalances.usd.confirmedIncome.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                 </div>
@@ -370,14 +483,14 @@ export const SummaryDashboard: React.FC = () => {
             </div>
             <div className="mt-4 space-y-1">
               <div className="text-xl font-bold font-mono text-rose-400 tabular-nums">
-                ARS: -${monthlyBalances.ars.confirmedFixed.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                ARS: -${summaryConfirmedFixedARS.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
               </div>
-              {monthlyBalances.ars.pendingFixed > 0 && (
+              {summaryPendingFixedARS > 0 && (
                 <div className="text-xs font-mono text-slate-400">
-                  Por pagar: -${monthlyBalances.ars.pendingFixed.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                  Por pagar: -${summaryPendingFixedARS.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                 </div>
               )}
-              {isBimonedaEnabled && (
+              {isBimonedaEnabled && !useServerMetrics && (
                 <div className="text-sm font-bold font-mono text-rose-300/80 tabular-nums">
                   USD: -US$ {monthlyBalances.usd.confirmedFixed.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                 </div>
@@ -396,9 +509,9 @@ export const SummaryDashboard: React.FC = () => {
             </div>
             <div className="mt-4 space-y-1">
               <div className="text-xl font-bold font-mono text-purple-400 tabular-nums">
-                ARS: -${monthlyBalances.ars.totalDaily.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                ARS: -${summaryDailyARS.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
               </div>
-              {isBimonedaEnabled && (
+              {isBimonedaEnabled && !useServerMetrics && (
                 <div className="text-sm font-bold font-mono text-purple-300/80 tabular-nums">
                   USD: -US$ {monthlyBalances.usd.totalDaily.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                 </div>
@@ -418,9 +531,9 @@ export const SummaryDashboard: React.FC = () => {
               </div>
               <div className="mt-4 space-y-1">
                 <div className="text-xl font-bold font-mono text-amber-400 tabular-nums">
-                  ARS: -${monthlyBalances.ars.totalInstallments.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                  ARS: -${summaryInstallmentsARS.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                 </div>
-                {isBimonedaEnabled && (
+                {isBimonedaEnabled && !useServerMetrics && (
                   <div className="text-sm font-bold font-mono text-amber-300/80 tabular-nums">
                     USD: -US$ {monthlyBalances.usd.totalInstallments.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
                   </div>
@@ -644,6 +757,97 @@ export const SummaryDashboard: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Modal de Regularización Manual de Saldo */}
+      {isRegularizeOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Scale className="w-5 h-5 text-emerald-400" />
+                <h3 className="text-base font-bold text-white">Regularizar Saldo Real</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRegularizeOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRegularizeSubmit} className="space-y-4">
+              {isBimonedaEnabled && (
+                <div>
+                  <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
+                    Moneda del saldo ingresado
+                  </label>
+                  <select
+                    value={regCurrency}
+                    onChange={e => setRegCurrency(e.target.value as 'ARS' | 'USD')}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-emerald-400 font-mono font-bold focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="ARS">ARS ($)</option>
+                    <option value="USD">USD (US$)</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
+                  Saldo real actual en mano / banco ({regCurrency})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={regAmount}
+                  onChange={e => setRegAmount(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono font-bold focus:outline-none focus:border-emerald-500"
+                  placeholder="0.00"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono uppercase text-slate-400 mb-1.5">
+                  Nota
+                </label>
+                <input
+                  type="text"
+                  value={regNote}
+                  onChange={e => setRegNote(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  placeholder="Regularización manual"
+                />
+              </div>
+
+              {regError && (
+                <p className="text-xs font-mono text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-3 py-2">
+                  {regError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRegularizeOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-mono text-slate-300 hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isRegSubmitting}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider disabled:opacity-50 cursor-pointer"
+                >
+                  {isRegSubmitting ? 'Guardando...' : 'Confirmar Ajuste'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

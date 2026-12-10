@@ -1,5 +1,5 @@
 // Service Worker for Viking Expenses Tracker PWA
-const CACHE_NAME = 'viking-expenses-v2';
+const CACHE_NAME = 'viking-expenses-v3';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json'
@@ -36,10 +36,15 @@ self.addEventListener('fetch', (event) => {
   // Only handle GET requests
   if (event.request.method !== 'GET') return;
 
-  // Skip external requests, API calls and Next.js internal /_next/ bundles
+  // NetworkOnly Strategy for API routes (/api/v1/...)
+  if (event.request.url.includes('/api/')) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Skip external requests and Next.js internal /_next/ bundles
   if (
     !event.request.url.startsWith(self.location.origin) ||
-    event.request.url.includes('/api/') ||
     event.request.url.includes('/_next/')
   ) {
     return;

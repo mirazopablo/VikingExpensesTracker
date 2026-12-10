@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useFinancialContext } from '../context/FinancialContext';
-import { PaymentMethod, Currency, TransactionType } from '../types/financial';
+import { useAuth } from '../context/AuthContext';
+import { dailyExpensesApi, DailyExpenseFilters } from '../lib/services/vikingApi';
+import { PaymentMethod, Currency, TransactionType, DailyExpense } from '../types/financial';
 import {
   ArrowUpDown,
   PlusCircle,
@@ -21,6 +23,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
 } from 'lucide-react';
 
 const MONTH_NAMES = [
@@ -29,6 +32,7 @@ const MONTH_NAMES = [
 ];
 
 export const MovementsView: React.FC = () => {
+  const { isAuthenticated } = useAuth();
   const {
     dailyExpenses,
     addDailyExpense,
@@ -38,6 +42,9 @@ export const MovementsView: React.FC = () => {
     selectedRateType,
     activeProfile
   } = useFinancialContext();
+
+  const [apiMovements, setApiMovements] = useState<DailyExpense[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
 
   const isBimonedaEnabled = activeProfile?.preferences?.enableBimoneda ?? true;
   const isCardSimulatorEnabled = activeProfile?.preferences?.enableCardSimulator ?? true;
@@ -63,17 +70,76 @@ export const MovementsView: React.FC = () => {
   const [cardFilter, setCardFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Extract distinct available months from recorded data
+  const fetchMovements = useCallback(async () => {
+    if (!isAuthenticated || !activeProfile?.id) return;
+    setIsLoadingHistory(true);
+    try {
+      const filters: DailyExpenseFilters = {};
+      if (selectedMonthFilter !== 'ALL') {
+        const [yStr, mStr] = selectedMonthFilter.split('-');
+        const y = parseInt(yStr, 10);
+        const m = parseInt(mStr, 10);
+        if (!Number.isNaN(y) && !Number.isNaN(m)) {
+          const lastDay = new Date(y, m, 0).getDate();
+          filters.from_date = `${selectedMonthFilter}-01`;
+          filters.to_date = `${selectedMonthFilter}-${String(lastDay).padStart(2, '0')}`;
+        }
+      }
+      if (typeFilter !== 'ALL') {
+        filters.type = typeFilter;
+      }
+      if (methodFilter !== 'ALL') {
+        filters.payment_method = methodFilter;
+      }
+      if (methodFilter === 'CREDIT_CARD' && cardFilter !== 'ALL') {
+        filters.credit_card_id = cardFilter;
+      }
+
+      const res = await dailyExpensesApi.getDailyExpenses(filters);
+      if (res.success && res.data) {
+        const mapped: DailyExpense[] = res.data.map((de) => ({
+          id: de.id,
+          profileId: de.profile_id,
+          description: de.description,
+          amount: de.amount,
+          currency: (de.currency as Currency) || 'ARS',
+          transactionDate: de.transaction_date,
+          paymentMethod: de.payment_method as PaymentMethod,
+          creditCardId: de.credit_card_id,
+          category: de.category || 'General',
+          type: de.type as TransactionType,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }));
+        setApiMovements(mapped);
+      }
+    } catch (err) {
+      console.error('Failed to fetch daily expenses history:', err);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, [isAuthenticated, activeProfile?.id, selectedMonthFilter, typeFilter, methodFilter, cardFilter]);
+
+  useEffect(() => {
+    fetchMovements();
+  }, [fetchMovements]);
+
+  const sourceMovements = isAuthenticated ? apiMovements : dailyExpenses;
+
+  // Extract distinct available months from recorded data + recent 12 months
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
-    set.add(currentYearMonthStr);
-    dailyExpenses.forEach(item => {
+    for (let i = 0; i < 12; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    }
+    sourceMovements.forEach(item => {
       if (item.transactionDate && item.transactionDate.length >= 7) {
         set.add(item.transactionDate.substring(0, 7));
       }
     });
     return Array.from(set).sort().reverse();
-  }, [dailyExpenses, currentYearMonthStr]);
+  }, [sourceMovements, now]);
 
   const formatMonthLabel = (ym: string) => {
     const [yStr, mStr] = ym.split('-');
@@ -98,11 +164,11 @@ export const MovementsView: React.FC = () => {
     cardFilter !== 'ALL' ||
     searchQuery.trim() !== '';
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!description.trim() || !amount || Number(amount) <= 0) return;
 
-    addDailyExpense(
+    await addDailyExpense(
       description.trim(),
       Number(amount),
       paymentMethod,
@@ -111,6 +177,7 @@ export const MovementsView: React.FC = () => {
       currency,
       type
     );
+    await fetchMovements();
 
     setDescription('');
     setAmount('');
@@ -119,7 +186,7 @@ export const MovementsView: React.FC = () => {
 
   // Filtered movements list
   const filteredMovements = useMemo(() => {
-    return dailyExpenses.filter(item => {
+    return sourceMovements.filter(item => {
       // Month
       if (selectedMonthFilter !== 'ALL' && !item.transactionDate.startsWith(selectedMonthFilter)) {
         return false;
@@ -151,9 +218,9 @@ export const MovementsView: React.FC = () => {
       }
       return true;
     });
-  }, [dailyExpenses, selectedMonthFilter, typeFilter, currencyFilter, methodFilter, cardFilter, searchQuery]);
+  }, [sourceMovements, selectedMonthFilter, typeFilter, currencyFilter, methodFilter, cardFilter, searchQuery]);
 
-  // Financial Metrics for the filtered subset
+  // Financial Metrics for the filtered subset (excluding Regularización)
   const metrics = useMemo(() => {
     let incomeARS = 0;
     let expenseARS = 0;
@@ -161,6 +228,7 @@ export const MovementsView: React.FC = () => {
     let expenseUSD = 0;
 
     filteredMovements.forEach(item => {
+      if (item.category === 'Regularización') return;
       const isInc = item.type === 'INCOME';
       const curr = item.currency || 'ARS';
       if (curr === 'ARS') {
@@ -199,6 +267,12 @@ export const MovementsView: React.FC = () => {
             <CardIcon className="w-3 h-3" /> {card ? card.name : 'Tarjeta de Crédito'}
           </span>
         );
+      case 'BANK_TRANSFER':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+            <Landmark className="w-3 h-3" /> Transferencia
+          </span>
+        );
       default:
         return null;
     }
@@ -212,6 +286,7 @@ export const MovementsView: React.FC = () => {
           <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             <SlidersHorizontal className="w-5 h-5 text-emerald-400" />
             Historial de Movimientos & Auditoría de Cashflow
+            {isLoadingHistory && <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />}
           </h2>
           <p className="text-xs text-slate-400 mt-1">
             Filtra, audita y analiza entradas y salidas de efectivo para meses actuales y pasados
@@ -680,7 +755,10 @@ export const MovementsView: React.FC = () => {
                       </span>
                     </div>
                     <button
-                      onClick={() => deleteDailyExpense(item.id)}
+                      onClick={async () => {
+                        await deleteDailyExpense(item.id);
+                        await fetchMovements();
+                      }}
                       className="p-2 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-all cursor-pointer"
                       title="Eliminar movimiento"
                     >
