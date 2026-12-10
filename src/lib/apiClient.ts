@@ -146,9 +146,11 @@ export async function apiClient<T>(
             body: JSON.stringify({ refresh_token: refreshToken }),
           });
 
-          const refreshData: ApiResponse<ApiAuthResponse> = await refreshResponse.json();
+          const refreshData: ApiResponse<ApiAuthResponse> | null = await refreshResponse
+            .json()
+            .catch(() => null);
 
-          if (refreshResponse.ok && refreshData.success && refreshData.data) {
+          if (refreshResponse.ok && refreshData?.success && refreshData.data) {
             setAccessToken(refreshData.data.access_token);
             setRefreshToken(refreshData.data.refresh_token);
             processQueue(null, refreshData.data.access_token);
@@ -188,7 +190,10 @@ export async function apiClient<T>(
       }
     }
 
-    const responseData: ApiResponse<T> = await response.json();
+    const responseData: ApiResponse<T> = await response.json().catch(() => ({
+      success: false,
+      error: `HTTP error ${response.status}`,
+    }));
 
     if (!response.ok || !responseData.success) {
       const errorMessage =

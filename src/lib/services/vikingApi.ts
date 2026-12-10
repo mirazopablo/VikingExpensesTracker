@@ -18,6 +18,8 @@ import {
   ApiExchangeRates,
   ApiSimulationRequest,
   ApiSimulationResponse,
+  ApiRegularizeBalanceRequest,
+  ApiRegularizeBalanceResponse,
   ApiResponse,
 } from '../../types/api';
 
@@ -75,6 +77,15 @@ export const profilesApi = {
 
   deleteProfile: (id: string) =>
     apiClient<{ message: string }>(`/profiles/${id}`, { method: 'DELETE' }),
+
+  regularizeBalance: (id: string, data: ApiRegularizeBalanceRequest) =>
+    apiClient<ApiRegularizeBalanceResponse>(`/profiles/${id}/balance`, {
+      method: 'PATCH',
+      headers: {
+        'X-Profile-ID': id,
+      },
+      body: JSON.stringify(data),
+    }),
 };
 
 // ==================== 3. Dashboard Single-Roundtrip ====================
@@ -217,7 +228,7 @@ export interface CreateDailyExpenseInput {
   amount: number;
   currency?: string;
   transaction_date: string;
-  payment_method: 'CASH' | 'DEBIT' | 'CREDIT_CARD';
+  payment_method: 'CASH' | 'DEBIT' | 'CREDIT_CARD' | 'BANK_TRANSFER';
   credit_card_id?: string;
   category?: string;
   type?: 'INCOME' | 'EXPENSE';
@@ -225,7 +236,9 @@ export interface CreateDailyExpenseInput {
 
 export interface DailyExpenseFilters {
   type?: 'INCOME' | 'EXPENSE';
-  payment_method?: 'CASH' | 'DEBIT' | 'CREDIT_CARD';
+  payment_method?: 'CASH' | 'DEBIT' | 'CREDIT_CARD' | 'BANK_TRANSFER';
+  credit_card_id?: string;
+  category?: string;
   from_date?: string;
   to_date?: string;
 }
@@ -235,6 +248,8 @@ export const dailyExpensesApi = {
     const params = new URLSearchParams();
     if (filters?.type) params.append('type', filters.type);
     if (filters?.payment_method) params.append('payment_method', filters.payment_method);
+    if (filters?.credit_card_id) params.append('credit_card_id', filters.credit_card_id);
+    if (filters?.category) params.append('category', filters.category);
     if (filters?.from_date) params.append('from_date', filters.from_date);
     if (filters?.to_date) params.append('to_date', filters.to_date);
 

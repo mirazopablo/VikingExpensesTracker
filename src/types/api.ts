@@ -20,6 +20,28 @@ export interface ApiAccountPreference {
   safety_margin: number;
 }
 
+export interface ApiAccountBalance {
+  id: string;
+  profile_id: string;
+  balance_ars: number;
+  updated_at: string;
+}
+
+export interface ApiRegularizeBalanceRequest {
+  currency: 'ARS' | 'USD';
+  actual_balance: number;
+  note?: string;
+}
+
+export interface ApiRegularizeBalanceResponse {
+  profile_id: string;
+  previous_balance_ars: number;
+  new_balance_ars: number;
+  delta_ars: number;
+  account_balance: ApiAccountBalance;
+  regularization_expense: ApiDailyExpense;
+}
+
 export interface ApiUserProfile {
   id: string;
   user_id: string;
@@ -113,7 +135,7 @@ export interface ApiDailyExpense {
   amount: number;
   currency: string;
   transaction_date: string;
-  payment_method: 'CASH' | 'DEBIT' | 'CREDIT_CARD';
+  payment_method: 'CASH' | 'DEBIT' | 'CREDIT_CARD' | 'BANK_TRANSFER';
   credit_card_id?: string;
   category?: string;
   type: 'INCOME' | 'EXPENSE';
@@ -149,6 +171,7 @@ export interface ApiDashboardSummary {
 
 export interface ApiDashboardData {
   profile: ApiUserProfile;
+  account_balance?: ApiAccountBalance;
   selected_month: string;
   incomes: ApiIncome[];
   fixed_expenses: ApiFixedExpense[];
